@@ -19,6 +19,11 @@ def build_dataset(config: dict):
     _team = bool(config.get("ID_EMBED_LOSS", False) and config.get("ID_EMBED_TEAM", False))
     if _team:
         dataset_kwargs.setdefault("Hockey", {})["load_team"] = True
+    _vis = bool(config.get("ID_EMBED_LOSS", False) and (config.get("ID_EMBED_QUALITY", False) or config.get("ORDER_LOSS", False)))
+    if _vis:
+        dataset_kwargs.setdefault("Hockey", {}).update(load_vis=True, vis_dir=config["VIS_SIDECAR_DIR"])
+    if config.get("SPATIAL_ADAPTER", False):
+        assert _rink, "SPATIAL_ADAPTER warps depth with the rink augmentation record: enable the rink data (RINK_ANCHOR / RINK_DIST_BIAS / ID_EMBED_LOSS rink negatives)."
     return JointDataset(
         data_root=config["DATA_ROOT"],
         datasets=config["DATASETS"],
@@ -28,6 +33,8 @@ def build_dataset(config: dict):
         dataset_kwargs=dataset_kwargs,
         rink_anchor=_rink,
         load_team=_team,
+        load_vis=_vis,
+        depth_dir=config["DEPTH_DIR"] if config.get("SPATIAL_ADAPTER", False) else None,
         detr_cache=bool(config.get("DETR_CACHE_DIR")),
     )
 

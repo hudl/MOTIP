@@ -69,6 +69,13 @@ class JointDataset(Dataset):
         # ID_EMBED_TEAM: per-sequence {gt id: team} -> metas[i]['gt_team'] (training-only labels).
         self.load_team = bool(kwargs.get("load_team", False))
         self.team = defaultdict(lambda: defaultdict(dict))
+        # ID_EMBED_QUALITY / ORDER_LOSS: per-sequence {frame: {id: (contam, depth, conf)}} -> metas[i]['gt_vis'].
+        self.load_vis = bool(kwargs.get("load_vis", False))
+        self.vis = defaultdict(lambda: defaultdict(dict))
+        # SPATIAL_ADAPTER: Video Depth Anything pseudo-label maps -> metas[i]['gt_depth'] (training only; see data/depth.py).
+        self.depth_dir = kwargs.get("depth_dir")
+        from .depth import DepthCache
+        self._depth_cache = DepthCache(max_items=4)     # bounded: see data/depth.py
         for dataset, split in zip(datasets, splits):
             try:
                 extra_kwargs = self.dataset_kwargs.get(dataset, {})
@@ -83,6 +90,8 @@ class JointDataset(Dataset):
                 self.annotations[dataset][split] = dataset_class.get_annotations()
                 if self.rink_anchor and hasattr(dataset_class, "get_rink"):
                     self.rink[dataset][split] = dataset_class.get_rink()
+                if self.load_vis and hasattr(dataset_class, "get_vis"):
+                    self.vis[dataset][split] = dataset_class.get_vis()
                 if self.load_team and hasattr(dataset_class, "get_team"):
                     self.team[dataset][split] = dataset_class.get_team()
             except KeyError:
@@ -211,6 +220,19 @@ class JointDataset(Dataset):
             if _seq_team is not None:
                 for meta in metas:
                     meta["gt_team"] = dict(_seq_team)
+        if self.load_vis:
+            _seq_vis = self.vis.get(dataset, {}).get(split, {}).get(sequence)
+            if _seq_vis is not None:
+                for meta in metas:
+                    meta["gt_vis"] = dict(_seq_vis.get(meta["frame_idx"] + 1, {}))
+        if self.depth_dir:
+            from .depth import load_sequence_depth
+            _d = self._depth_cache.get((split, sequence), lambda: load_sequence_depth(self.depth_dir, split, sequence))
+            if _d is not None:
+                for meta in metas:
+                    if meta["frame_idx"] < len(_d):
+                        meta["depth_raw"] = _d[meta["frame_idx"]].clone()
+                        meta["depth_orig_wh"] = tuple(images[0].size)
         # Do some modifications:
         metas[0]["is_begin"] = True     # the first frame is the beginning of a video clip
         # Deep copy:

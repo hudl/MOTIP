@@ -386,6 +386,18 @@ class MultiNormalize:
         return images.contiguous(), annotations, metas
 
 
+class MultiDepthFinalize:
+    """SPATIAL_ADAPTER: warp each frame's original-frame depth map onto the augmented image (1/4 resolution) using the
+    augmentation record of the rink code, which must still be present (so this runs before MultiRinkFinalize)."""
+    def __call__(self, images, annotations, metas):
+        from .depth import warp_depth
+        for meta in metas:
+            if "depth_raw" in meta:
+                assert "rink_aug" in meta, "SPATIAL_ADAPTER needs the rink augmentation record (enable the rink data)."
+                meta["gt_depth"] = warp_depth(meta.pop("depth_raw"), meta["rink_aug"], meta.pop("depth_orig_wh"))
+        return images, annotations, metas
+
+
 class MultiRinkFinalize:
     """Rink anchor: turn the tracked augmentation (``metas[i]['rink_aug']``) and the frame's image -> rink matrix
     (``metas[i]['rink_H']``) into ``rink_Hn`` (normalised augmented-image coords -> metres), ``rink_flip``."""
@@ -815,6 +827,7 @@ def build_transforms(config: dict):
         # MultiToDtype(torch.float32),
         # MultiNormalize(mean=mean, std=std),
         MultiNormalizeBoundingBoxes(),
+        *([MultiDepthFinalize()] if config.get("SPATIAL_ADAPTER", False) else []),
         *_rink_finalize,
         # For MOTIP, biding ID labels:
         GenerateIDLabels(

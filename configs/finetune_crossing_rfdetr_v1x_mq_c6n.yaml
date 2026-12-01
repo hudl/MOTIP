@@ -1,0 +1,6 @@
+# C6N: C6 (the paper's identity loss + mask-quality weights + depth-order head) WITHOUT run A's rink-distance attention bias, i.e. no rink-XY information
+# anywhere in the model (the image-space box priors of the v1x priors recipe stay on). Shows how much of C6 comes from the losses alone vs from the rink XY.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_c6.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_c6n
+RINK_DIST_BIAS: False
+RINK_DIST_BIAS_SELF_ATTN: False

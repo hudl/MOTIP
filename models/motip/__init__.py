@@ -239,6 +239,11 @@ def _build_rf_detr(config, detr_args):
     rf_args.focal_alpha = config["DETR_FOCAL_ALPHA"]
 
     _base = build_lwdetr(rf_args)
+    if config.get("SPATIAL_ADAPTER", False):
+        # FDTA-style depth branch + decoder depth cross-attention (models/motip/spatial_adapter.py); needs only RGB at inference.
+        from .spatial_adapter import SpatialAdapter
+        SpatialAdapter(_base, hidden=config["DETR_HIDDEN_DIM"], num_bins=int(config.get("SPATIAL_ADAPTER_BINS", 150)),
+                       dmin=float(config.get("SPATIAL_ADAPTER_DMIN", 1e-3)), dmax=float(config.get("SPATIAL_ADAPTER_DMAX", 256.0)))
 
     # Wrap LWDETR to inject the 'outputs' key MOTIP's ID loss reads.
     # RF-DETR's forward() doesn't expose decoder query embeddings by default;
@@ -285,6 +290,11 @@ def _build_rf_detr(config, detr_args):
             result = self.base(samples=samples)
             if self._hs_last is not None:
                 result['outputs'] = self._hs_last[-1]
+            _ad = getattr(self.base, 'spatial_adapter', None)
+            if _ad is not None and _ad.last is not None and self.training:
+                result['depth_logits'] = _ad.last['logits']
+                result['depth_canvas'] = _torch.full((_ad.last['logits'].shape[0],), float(samples.tensors.shape[-1]),
+                                                    device=_ad.last['logits'].device)
             return result
 
     detr_model = _RFDETRWithOutputs(_base, block_size=_block_size)
@@ -469,7 +479,15 @@ def build(config: dict):
             in_dim=config["DETR_HIDDEN_DIM"],
             hidden=int(config.get("ID_EMBED_HIDDEN", 256)),
             out_dim=int(config.get("ID_EMBED_DIM", 128)),
+            order=bool(config.get("ORDER_LOSS", False)),
+            mlp3=str(config.get("ID_EMBED_MODE", "ours")) == "fdta",
         ) if config.get("ID_EMBED_LOSS", False) else None,
+        temporal_adapter=dict(
+            d_model=config["DETR_HIDDEN_DIM"],
+            num_layers=int(config.get("TEMPORAL_ADAPTER_LAYERS", 6)),
+            gate_init=float(config.get("TEMPORAL_ADAPTER_GATE_INIT", 0.0)),
+            max_steps=int(config.get("TEMPORAL_ADAPTER_MAX_STEPS", 0)),
+        ) if (config.get("TEMPORAL_ADAPTER", False) and not config.get("ONLY_DETR", False)) else None,
     )
     # Store num_classes so RuntimeTracker can slice logits to the real class
     # channels (RF-DETR's build_model adds +1 for the background slot).

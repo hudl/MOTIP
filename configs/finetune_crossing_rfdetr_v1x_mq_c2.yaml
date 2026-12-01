@@ -1,0 +1,10 @@
+# Mask / depth training-loss comparison on top of RUN A (v1x_rinkdist_fix = the production recipe), 2026-11-27.
+# A fresh fine-tune from stage-2 checkpoint_5 with the same data, schedule and budget as run A; one change per arm.
+# Run A itself is the control for C4; mq_b (A + the plain identity loss) is the control for the mask arms C1-C3.
+# C2: B + the visibility-weighted identity loss (mask contamination weights).
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_b.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_c2
+ID_EMBED_QUALITY: True
+ID_EMBED_QUALITY_POS: 0.5
+ID_EMBED_QUALITY_NEG: 1.0
+VIS_SIDECAR_DIR: /opt/ml/input/data/vis_sidecar

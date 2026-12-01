@@ -201,6 +201,10 @@ def train_engine(config: dict):
             f"gate init={config.get('TEAM_CUE_GATE_INIT', 0.25)}, lr x{config.get('LR_TEAM_CUE_SCALE', 1.0)}, "
             f"kit stats from {_stats_path} ({_stats['n_rows']:,} rows)."
         )
+    if config.get("TEMPORAL_ADAPTER", False):
+        _ta = [(n, p) for n, p in model.named_parameters() if n.startswith("temporal_adapter.")]
+        assert len(_ta) > 0 and all(p.requires_grad for _, p in _ta), "TEMPORAL_ADAPTER: no trainable temporal_adapter parameters."
+        logger.info(f"TEMPORAL_ADAPTER on: {sum(p.numel() for _, p in _ta):,} params, lr x{config.get('LR_TEMPORAL_ADAPTER_SCALE', 1.0)} (gate x{config.get('LR_TEMPORAL_GATE_SCALE', 100.0)}).")
     if config.get("RINK_DIST_BIAS", False):
         _rdb = [(n, p) for n, p in model.named_parameters() if ".rink_dist_bias." in n]
         assert len(_rdb) > 0 and all(p.requires_grad for _, p in _rdb), "RINK_DIST_BIAS: no trainable rink_dist_bias parameters."
@@ -349,6 +353,8 @@ def train_engine(config: dict):
             logger.info(f"Manifest epoch {epoch}: windows per tag {_st['tags']}, window-frames per tag {_st['window_frames']}, "
                         f"candidates {_st['candidates']}, with replacement {_st['replacement']}.")
         # Train one epoch:
+        if id_embed_criterion is not None:
+            id_embed_criterion.epoch = epoch
         train_metrics = train_one_epoch(
             accelerator=accelerator,
             logger=logger,
@@ -384,6 +390,9 @@ def train_engine(config: dict):
             detr_cache=detr_cache,
             id_embed_criterion=id_embed_criterion,
             id_embed_log_detr_grad_every=int(config.get("ID_EMBED_LOG_DETR_GRAD_EVERY", 0)),
+            spatial_adapter=dict(num_bins=int(config.get("SPATIAL_ADAPTER_BINS", 150)), dmin=float(config.get("SPATIAL_ADAPTER_DMIN", 1e-3)),
+                                 dmax=float(config.get("SPATIAL_ADAPTER_DMAX", 256.0)), fg_weight=float(config.get("SPATIAL_ADAPTER_FG_WEIGHT", 6.0)),
+                                 weight=float(config.get("SPATIAL_ADAPTER_LOSS_WEIGHT", 1.0))) if config.get("SPATIAL_ADAPTER", False) else None,
         )
 
         _cue_line = {k: round(float(train_metrics.metrics[k].global_average), 4) for k in list(train_metrics.metrics.keys()) if str(k).startswith("cue_")}
@@ -494,6 +503,7 @@ def train_one_epoch(
         # gradient on the detector parameters (0 = never; an extra autograd.grad, for smoke tests).
         id_embed_criterion=None,
         id_embed_log_detr_grad_every: int = 0,
+        spatial_adapter: dict | None = None,
 ):
     current_last_checkpoint_idx = 0
     if id_embed_log_detr_grad_every > 0 and accelerator.num_processes > 1:
@@ -652,6 +662,12 @@ def train_one_epoch(
             detr_outputs, detr_indices = detr_cache.detr_outputs(metas, annotations, device)
             detr_loss_dict = {}
 
+        _depth_loss = None
+        if spatial_adapter is not None and detr_cache is None and "depth_logits" in detr_outputs:
+            from models.motip.spatial_adapter import batch_depth_loss
+            _depth_loss, _n_depth = batch_depth_loss(detr_outputs, annotations, metas, images.mask, spatial_adapter)
+            for _k in ("depth_logits", "depth_canvas"):
+                detr_outputs.pop(_k, None)      # not an input of anything downstream
         # Whether to only train the DETR, OR to train the MOTIP together:
         if not only_detr:
             _G, _, _N = annotations[0][0]["trajectory_id_labels"].shape
@@ -730,6 +746,8 @@ def train_one_epoch(
             loss = detr_loss + (id_loss if id_loss is not None else 0) * id_criterion.weight
             if id_embed_total is not None:
                 loss = loss + id_embed_total
+            if _depth_loss is not None:
+                loss = loss + spatial_adapter["weight"] * _depth_loss
             # Non-finite batch guard, rank-invariant: one all-reduce on every rank every step; if the loss is non-finite on
             # any rank, every rank zero-weights its loss (same backward, same DDP gradient all-reduce) and drops the
             # gradients before the optimizer step, so no rank skips a collective and no NaN reaches the weights.
@@ -739,6 +757,8 @@ def train_one_epoch(
             update_or_touch(metrics, "detr_loss", detr_loss.item())
             if id_loss is not None:
                 update_or_touch(metrics, "id_loss", id_loss.item())
+            if _depth_loss is not None:
+                update_or_touch(metrics, "depth_ddn", _depth_loss.item())
             for k, v in id_loss_parts.items():
                 update_or_touch(metrics, k, v.item())
             for k, v in detr_loss_dict.items():
@@ -987,9 +1007,23 @@ def get_param_groups(model, config) -> list[dict]:
                 param_groups.append(group)
                 head_set.add(n)
 
+        # 4h. Temporal adapter (new, randomly initialised encoder + zero-init per-channel gate): the encoder trains at LR_TEMPORAL_ADAPTER_SCALE x
+        # the base LR (FDTA trains it at its base LR 1e-4 = 5 x ours), the gate at LR_TEMPORAL_GATE_SCALE x; gate / biases / norms get no weight decay.
+        ta_set = set()
+        ta_lr_scale = config.get("LR_TEMPORAL_ADAPTER_SCALE", 1.0)
+        ta_gate_scale = config.get("LR_TEMPORAL_GATE_SCALE", 100.0)
+        for n, p in model.named_parameters():
+            if n.startswith("temporal_adapter.") and p.requires_grad:
+                _s = ta_gate_scale if n.endswith("gate") else ta_lr_scale
+                group = {"params": p, "lr": base_lr * _s, "lr_scale": _s}
+                if n.endswith("gate") or p.dim() < 2:
+                    group["weight_decay"] = 0.0
+                param_groups.append(group)
+                ta_set.add(n)
+
         # 5. Remaining params: full base LR
         all_special = backbone_set | decoder_set | linproj_set | dict_set | anchor_set | rink_set | team_set | la_set \
-            | rdb_set | head_set
+            | rdb_set | head_set | ta_set
         for n, p in model.named_parameters():
             if n not in all_special and p.requires_grad:
                 param_groups.append({"params": p, "lr": base_lr})

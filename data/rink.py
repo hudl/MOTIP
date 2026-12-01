@@ -183,3 +183,21 @@ def load_gt_team(sequence_dir: str) -> dict | None:
                 a, b = line.split(",")[:2]
                 out[int(float(a))] = int(float(b))
     return out
+
+
+def load_gt_vis(path: str) -> dict | None:
+    """``{gt frame (1-based): {track id: (contam, depth, conf)}}`` from a ``gt_vis.txt`` sidecar (lines
+    ``frame,track_id,contam,depth,conf``; written by ~/depth_work/make_sidecar.py): contam = fraction of the player's GT
+    box covered by the other players' SAM masks, depth = median Video-Depth-Anything inverse depth over its exclusive
+    mask pixels (NaN: none), conf = forward/backward mask IoU (0: no mask on that frame). Training-only labels for
+    ID_EMBED_QUALITY / ORDER_LOSS; None without the file."""
+    if not os.path.isfile(path):
+        return None
+    out: dict = {}
+    with open(path) as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                f, t, c, d, q = line.split(",")[:5]
+                out.setdefault(int(float(f)), {})[int(float(t))] = (float(c), float(d), float(q))
+    return out

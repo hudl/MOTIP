@@ -15,6 +15,8 @@ class Hockey(DanceTrack):
             load_annotation: bool = True,
             load_rink: bool = False,
             load_team: bool = False,
+            load_vis: bool = False,
+            vis_dir: str | None = None,
     ):
         super(Hockey, self).__init__(
             data_root=data_root,
@@ -39,6 +41,21 @@ class Hockey(DanceTrack):
                 _t = load_gt_team(self._get_sequence_dir(self.data_dir, self.split, sequence_name))
                 if _t is not None:
                     self.team[sequence_name] = _t
+
+        # ID_EMBED_QUALITY / ORDER_LOSS (training only): per-sequence mask / depth labels from
+        # <vis_dir>/<split>/<sequence>/gt_vis.txt (missing -> none).
+        self.vis = {}
+        if load_vis:
+            import os
+            from .rink import load_gt_vis
+            assert vis_dir, "load_vis needs vis_dir (config VIS_SIDECAR_DIR)."
+            for sequence_name in self.sequence_infos:
+                _v = load_gt_vis(os.path.join(vis_dir, self.split, sequence_name, "gt_vis.txt"))
+                if _v is not None:
+                    self.vis[sequence_name] = _v
+
+    def get_vis(self):
+        return self.vis
 
     def get_rink(self):
         return self.rink
