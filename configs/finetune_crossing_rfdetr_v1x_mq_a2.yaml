@@ -1,0 +1,5 @@
+# A2: run A (v1x_rinkdist_fix, production recipe) re-run with another seed, to measure the run-to-run noise floor of the comparison arms.
+# Only the seed changes (data order, augmentation draws, dropout); everything else is run A.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_rinkdist_fix.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_a2
+SEED: 43

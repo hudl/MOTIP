@@ -21,6 +21,7 @@ class MOTIP(nn.Module):
             team_cue: bool = False,
             team_cue_kwargs: dict | None = None,
             id_embed_head: dict | None = None,
+            temporal_adapter: dict | None = None,
     ):
         super().__init__()
         self.detr = detr
@@ -74,6 +75,14 @@ class MOTIP(nn.Module):
             with torch.random.fork_rng(devices=[]):   # as for the rink anchor: building it must not move the global RNG
                 torch.manual_seed(3)
                 self.id_embed_head = IDEmbedHead(**id_embed_head)
+        # TEMPORAL_ADAPTER: FDTA-style causal transformer over every track's history of detector embeddings, applied to the trajectory
+        # features right before TrajectoryModeling (models/motip/temporal_adapter.py). Off by default: no module, no parameters.
+        self.temporal_adapter = None
+        if temporal_adapter is not None:
+            from .temporal_adapter import TemporalAdapter
+            with torch.random.fork_rng(devices=[]):   # as for the rink anchor: building it must not move the global RNG
+                torch.manual_seed(4)
+                self.temporal_adapter = TemporalAdapter(**temporal_adapter)
         # Size of each added term relative to the detection features, recorded on every id_decoder forward while
         # ``record_cue_stats`` is on (training loop / check script); read and cleared with ``take_cue_stats``.
         self.record_cue_stats = False
@@ -100,6 +109,8 @@ class MOTIP(nn.Module):
                     return self.detr(samples=frames)
             case "trajectory_modeling":
                 seq_info = kwargs["seq_info"]
+                if self.temporal_adapter is not None:
+                    seq_info = self.temporal_adapter(seq_info)
                 return self.trajectory_modeling(seq_info)
             case "id_decoder":
                 seq_info = kwargs["seq_info"]

@@ -13,6 +13,7 @@ from structures.ordered_set import OrderedSet
 from utils.misc import distributed_device
 from utils.box_ops import box_cxcywh_to_xywh, box_cxcywh_to_xyxy
 from models.misc import get_model
+from models.order_gate import order_scores, order_penalty
 
 
 class RuntimeTracker:
@@ -45,6 +46,14 @@ class RuntimeTracker:
             rink_gate_speed_mps: float = 10.0,
             rink_fps: float = 30.0,
             rink_bounds_m: tuple = (31.0, 16.0),
+            # Depth-order gate (off by default; models/order_gate.py): a detection in contact with a neighbour cannot take
+            # the ID of a track that was the nearer (farther) one of its neighbours when the detection is the farther (nearer).
+            order_gate: bool = False,
+            order_gate_lambda: float = 0.6,
+            order_gate_radius: float = 2.0,
+            order_gate_tau: float = 0.15,
+            order_gate_contact_iou: float = 0.05,
+            order_gate_margin: float = 0.1,
             # Rink anchor (off by default; needs a model built with RINK_ANCHOR): each detection's feet in rink
             # metres is kept with the trajectory history and fed to the ID decoder. Needs the same per-frame
             # transforms as the rink gate (update(rink_H=)); a frame without one gives invalid ("no position") tokens.
@@ -138,6 +147,14 @@ class RuntimeTracker:
         # ID label -> (x, y, valid) of the track's feet in the frame it was last seen.
         self._track_rink = {}
         self.rink_stats = {"frames": 0, "frames_with_h": 0, "pairs": 0, "pairs_rink": 0, "gated_rink": 0}
+        self.order_gate = bool(order_gate)
+        self.order_gate_lambda = float(order_gate_lambda)
+        self.order_gate_radius = float(order_gate_radius)
+        self.order_gate_tau = float(order_gate_tau)
+        self.order_gate_contact_iou = float(order_gate_contact_iou)
+        self.order_gate_margin = float(order_gate_margin)
+        self._track_order = {}           # ID label -> remembered signed order score (frozen while in contact)
+        self.order_stats = {"frames": 0, "contact_dets": 0, "penalised_pairs": 0, "mem_tracks": 0}
         self.num_id_vocabulary = get_model(model).num_id_vocabulary
         self.num_classes = getattr(get_model(model), "num_classes", None)
 
@@ -426,6 +443,10 @@ class RuntimeTracker:
             for lab, row in zip(id_labels.tolist(), feet):
                 self._track_rink[int(lab)] = (float(row[0]), float(row[1]), bool(row[2]))
 
+        # Depth-order memory: refresh a track's remembered order only on a frame where it is NOT in contact.
+        if self.order_gate:
+            self._remember_order(boxes=boxes, id_labels=id_labels)
+
         # Update trajectory infos:
         self._update_trajectory_infos(
             boxes=boxes, output_embeds=output_embeds, id_labels=id_labels,
@@ -607,6 +628,8 @@ class RuntimeTracker:
         new.id_queue = copy.deepcopy(self.id_queue)
         new.id_label_to_id = dict(self.id_label_to_id)
         new._track_rink = dict(self._track_rink)
+        new._track_order = dict(self._track_order)
+        new.order_stats = dict(self.order_stats)
         new._q_count = dict(self._q_count)
         new._tentative = dict(self._tentative)
         new.n_stats = dict(self.n_stats)
@@ -733,6 +756,8 @@ class RuntimeTracker:
             # 4b. optional spatial gate: a box cannot take an ID whose track was last seen too far away.
             if self.spatial_gate or self.rink_gate:
                 id_scores = self._apply_spatial_gate(id_scores=id_scores, boxes=boxes)
+            if self.order_gate:
+                id_scores = self._apply_order_gate(id_scores=id_scores, boxes=boxes)
             # 5. assign id labels:
             # Different assignment protocols:
             match self.assignment_protocol:
@@ -998,6 +1023,35 @@ class RuntimeTracker:
         if n >= 2 and bool(too_far.all()):
             self._gate_cut = True
             st["cut_frames"] += 1
+        return gated
+
+    def _remember_order(self, boxes: torch.Tensor, id_labels: torch.Tensor) -> None:
+        """Refresh each assigned track's remembered depth order, only on a frame where it is NOT in contact."""
+        s, _, contact = order_scores(boxes.float() * self.bbox_unnorm.float(), self.order_gate_radius,
+                                     self.order_gate_tau, self.order_gate_contact_iou)
+        for lab, si, ci in zip(id_labels.tolist(), s.tolist(), contact.tolist()):
+            if not ci and int(lab) < self.num_id_vocabulary:
+                self._track_order[int(lab)] = float(si)
+
+    def _apply_order_gate(self, id_scores: torch.Tensor, boxes: torch.Tensor) -> torch.Tensor:
+        """Scale ``id_scores[det, id]`` by ``1 - lambda * penalty`` where the detection's depth order (among its
+        neighbours, only while in contact) opposes the order the track had before the contact (models/order_gate.py)."""
+        t, n = self.trajectory_masks.shape
+        if t == 0 or n == 0 or boxes.shape[0] == 0:
+            return id_scores
+        labels = self.trajectory_id_labels[0]
+        s, _, contact = order_scores(boxes.float() * self.bbox_unnorm.float(), self.order_gate_radius,
+                                     self.order_gate_tau, self.order_gate_contact_iou)
+        mem = torch.tensor([self._track_order.get(int(l), 0.0) for l in labels.tolist()], dtype=torch.float32,
+                           device=id_scores.device)
+        pen = order_penalty(s.to(id_scores.device), contact.to(id_scores.device), mem, self.order_gate_margin)
+        os_ = self.order_stats
+        os_["frames"] += 1
+        os_["contact_dets"] += int(contact.sum())
+        os_["penalised_pairs"] += int((pen > 0).sum())
+        os_["mem_tracks"] += int((mem != 0).sum())
+        gated = id_scores.clone()
+        gated[:, labels] = gated[:, labels] * (1.0 - self.order_gate_lambda * pen).to(gated.dtype)
         return gated
 
     def _hungarian_assignment(self, id_scores: torch.Tensor):

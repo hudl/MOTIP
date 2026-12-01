@@ -213,6 +213,12 @@ def _rink_kwargs(cfg: dict, rink: dict | None) -> dict:
         rink_gate=bool(cfg.get("RINK_GATE", False)),
         rink_gate_base_m=cfg.get("RINK_GATE_BASE_M", 2.0),
         rink_gate_speed_mps=cfg.get("RINK_GATE_SPEED_MPS", 10.0),
+        order_gate=bool(cfg.get("ORDER_GATE", False)),
+        order_gate_lambda=float(cfg.get("ORDER_GATE_LAMBDA", 0.6)),
+        order_gate_radius=float(cfg.get("ORDER_GATE_RADIUS", 2.0)),
+        order_gate_tau=float(cfg.get("ORDER_GATE_TAU", 0.15)),
+        order_gate_contact_iou=float(cfg.get("ORDER_GATE_CONTACT_IOU", 0.05)),
+        order_gate_margin=float(cfg.get("ORDER_GATE_MARGIN", 0.1)),
         rink_anchor=bool(cfg.get("RINK_ANCHOR", False) or cfg.get("RINK_DIST_BIAS", False)),
         team_cue=bool(cfg.get("TEAM_CUE", False)),
         quarantine=bool(cfg.get("QUARANTINE", False)),
@@ -366,6 +372,8 @@ def run_sequence_from_frames(
             logging.getLogger(__name__).info("spatial gate stats: %s", runtime_tracker.gate_stats)
         if runtime_tracker.rink_gate:
             logging.getLogger(__name__).info("rink gate stats: %s", runtime_tracker.rink_stats)
+        if runtime_tracker.order_gate:
+            logging.getLogger(__name__).info("order gate stats: %s", runtime_tracker.order_stats)
         return results
 
     # Normal path: run full model (DETR + ID decoder) per frame.

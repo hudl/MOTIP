@@ -1,0 +1,5 @@
+# B of the 2026-11-27 mask/depth comparison, RESUMED from its own checkpoint_9 after the job failed (CUDA OOM in epoch 10, as run A had).
+# Identical recipe; RESUME_STATES keeps epoch / global step; the entrypoint passes --resume-optimizer true --resume-scheduler true.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_b.yaml
+RESUME_STATES: True
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_b_resume

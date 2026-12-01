@@ -1,0 +1,12 @@
+# C6 of the mask/depth comparison: run A + the paper's identity loss (I1: GIoU-weighted contrastive, 3-layer head) + C3's two mask/depth terms on top of it:
+# mask-contamination weights on the positive pairs (ID_EMBED_QUALITY_POS; the negative up-weighting of C3 does not exist in the paper's loss) and the depth-order head.
+# No spatial / temporal adapter (C4 / C5 showed nothing). Controls: run A, I1 (paper loss alone), C3 (our loss alone).
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_i1.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_c6
+ID_EMBED_QUALITY: True
+ID_EMBED_QUALITY_POS: 0.5
+ORDER_LOSS: True
+ORDER_LOSS_WEIGHT: 0.05
+ORDER_GAP: 10.0
+ORDER_MIN_CONF: 0.5
+VIS_SIDECAR_DIR: /opt/ml/input/data/vis_sidecar

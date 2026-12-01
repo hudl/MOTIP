@@ -84,6 +84,24 @@ ENTRYPOINTS = {
     "rfdetr-v1x-rinkxy": "motip_sm_entrypoint_rfdetr_v1x_rinkxy.sh",
     "rfdetr-v1x-rinkdist": "motip_sm_entrypoint_rfdetr_v1x_rinkdist.sh",
     "rfdetr-v1x-idloss": "motip_sm_entrypoint_rfdetr_v1x_idloss.sh",
+    # 2026-11-27 mask/depth training-loss comparison on run A (configs finetune_crossing_rfdetr_v1x_mq_<arm>.yaml): b = A + plain
+    # identity loss (control), c1 = b + depth-order head, c2 = b + visibility-weighted identity loss, c3 = b + both, c4 = A + FDTA
+    # spatial adapter. One entrypoint (MQ_ARM = stage suffix); channels: vis_sidecar (c1-c3), depth_vda (c4) beside train + pretrain.
+    "rfdetr-v1x-mq-b": "motip_sm_entrypoint_rfdetr_v1x_mq.sh",
+    "rfdetr-v1x-mq-c1": "motip_sm_entrypoint_rfdetr_v1x_mq.sh",
+    "rfdetr-v1x-mq-c2": "motip_sm_entrypoint_rfdetr_v1x_mq.sh",
+    "rfdetr-v1x-mq-c3": "motip_sm_entrypoint_rfdetr_v1x_mq.sh",
+    "rfdetr-v1x-mq-c4": "motip_sm_entrypoint_rfdetr_v1x_mq.sh",
+    "rfdetr-v1x-mq-c5": "motip_sm_entrypoint_rfdetr_v1x_mq.sh",   # run A + all three FDTA adapters (depth channel like c4)
+    # 2026-11-29: c6 = run A + the paper's identity loss + C3's mask-quality weights + depth-order head (vis_sidecar channel); a2 = run A with SEED 43 (noise floor).
+    # Both use the entrypoint that restarts from the newest checkpoint inside the job when train.py crashes (the epoch 8-10 CUDA OOM).
+    "rfdetr-v1x-mq-c6": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
+    "rfdetr-v1x-mq-a2": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
+    "rfdetr-v1x-mq-c6n": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",   # c6 without the rink-distance bias (no rink XY in the model)
+    "rfdetr-v1x-mq-i1": "motip_sm_entrypoint_rfdetr_v1x_mq.sh",   # run A + FDTA Identity Adapter (GIoU-quality contrastive loss); no extra channel
+    # resumes of the two failed jobs from their last checkpoint (same output prefix as the original arm; optimizer + scheduler restored)
+    "rfdetr-v1x-mq-resume-b": "motip_sm_entrypoint_rfdetr_v1x_mq_resume.sh",
+    "rfdetr-v1x-mq-resume-c4": "motip_sm_entrypoint_rfdetr_v1x_mq_resume.sh",
     # idloss resumed from its own checkpoint_2 (epochs 3-12) after the epoch-3 NCCL hang (2026-11-22); same output prefix as idloss.
     "rfdetr-v1x-idloss-resume": "motip_sm_entrypoint_rfdetr_v1x_idloss_resume.sh",
     # 2026-11-24 (sessions/2026-11-24-v1x-dist-fixes.md): rinkdist re-run with the LR-schedule fix (cosine from epoch 0) and the
@@ -141,9 +159,17 @@ IS_POOL = STAGE.startswith("rfdetr-pool-")
 POOL_ARM = STAGE.rsplit("-", 1)[1] if IS_POOL else None  # c1 | w1 | m50 | a1 | vs
 IS_RFDETR_S2X = STAGE.startswith("rfdetr-s2x-")
 IS_V1X_IDLOSS_RESUME = STAGE == "rfdetr-v1x-idloss-resume"
+IS_V1X_MQ = STAGE.startswith("rfdetr-v1x-mq-")
+IS_V1X_MQ_RESUME = STAGE.startswith("rfdetr-v1x-mq-resume-")
+V1X_MQ_RESUME_CKPTS = {   # (job folder, checkpoint) of the last checkpoint each failed job wrote
+    "b": "s3://hudl-experiments-v1/finlay/motip_rfdetr_v1x_mq_b/checkpoints/motip-hockey-rfdetr-v1x-mq-b-2026-11-27-11-28-48/checkpoint_9.pth",
+    "c4": "s3://hudl-experiments-v1/finlay/motip_rfdetr_v1x_mq_c4/checkpoints/motip-hockey-rfdetr-v1x-mq-c4-2026-11-27-13-34-29/checkpoint_5.pth",
+}
+V1X_MQ_ARM = STAGE.rsplit("-", 1)[1] if IS_V1X_MQ else None   # b | c1 | c2 | c3 | c4
 V1X_FIX_ARMS = {"rfdetr-v1x-rinkdist-fix": "rinkdist_fix", "rfdetr-v1x-rinkdist-fix-resume": "rinkdist_fix"}
 IS_V1X_RINKDIST_FIX_RESUME = STAGE == "rfdetr-v1x-rinkdist-fix-resume"
-V1X_S2X_ARM = ("idloss" if IS_V1X_IDLOSS_RESUME
+V1X_S2X_ARM = (f"mq_{V1X_MQ_ARM}" if IS_V1X_MQ
+               else "idloss" if IS_V1X_IDLOSS_RESUME
                else V1X_FIX_ARMS[STAGE] if STAGE in V1X_FIX_ARMS
                else STAGE.rsplit("-", 1)[1] if (IS_RFDETR_V1X or IS_RFDETR_S2X) else None)  # ctrl | priors | rinkxy | rinkdist | idloss | *_fix
 # The idloss resume reads exactly this checkpoint (end of epoch 2 of the hung job, with optimizer + scheduler + states):
@@ -215,6 +241,8 @@ elif IS_RFDETR_V1X:
     INSTANCE_TYPE = "ml.g5.12xlarge"
     NUM_INSTANCES = 1
     MAX_RUNTIME = 30 * 3600  # estimate ~10-15 h for 13 epochs (see the 2026-11-19 session note); 30 h cap
+    if IS_V1X_MQ_RESUME:
+        MAX_RUNTIME = (7 if V1X_MQ_ARM == "b" else 14) * 3600   # b: epochs 10-12 (~4 h); c4: epochs 6-12 (~10-11 h)
     if IS_V1X_RINKDIST_FIX_RESUME:
         MAX_RUNTIME = 7 * 3600  # 3 epochs x ~1.2 h measured + ~25 min setup ~ 4 h (~$23); 7 h cap = $40 max (approved up to $40)
     if IS_V1X_IDLOSS_RESUME:
@@ -449,6 +477,8 @@ model_trainer = ModelTrainer(
         "MOTIP_CHECKPOINT_S3": f"{OUTPUT_BUCKET_PREFIX}/checkpoints/{job_name}",
         **({"RESUME_CKPT_NAME": os.environ["RESUME_CKPT_NAME"]} if os.environ.get("RESUME_CKPT_NAME") else {}),
         **({"TC_ARM": TC_ARM} if IS_TEAMCUE else {}),
+        **({"MQ_ARM": V1X_MQ_ARM} if IS_V1X_MQ else {}),
+        **({"RESUME_CKPT_NAME": V1X_MQ_RESUME_CKPTS[V1X_MQ_ARM].rsplit("/", 1)[1]} if IS_V1X_MQ_RESUME else {}),
         **({"LA_ARM": LA_ARM} if IS_LOOKAHEAD else {}),
         **({"POOL_ARM": POOL_ARM, "POOL_INIT": os.environ.get("POOL_INIT", "fresh"),
             "POOL_DETECTOR": os.environ.get("POOL_DETECTOR", "stage1"),
@@ -475,6 +505,9 @@ PRETRAIN_PREFIX = os.environ.get("PRETRAIN_PREFIX_OVERRIDE") or (
     if (IS_TEAMCUE or IS_LOOKAHEAD)
     else
     # v1x idloss resume: the S3 prefix of the single checkpoint file (the channel then holds checkpoint_2.pth only).
+    V1X_MQ_RESUME_CKPTS[V1X_MQ_ARM]
+    if IS_V1X_MQ_RESUME
+    else
     V1X_IDLOSS_RESUME_CKPT
     if IS_V1X_IDLOSS_RESUME
     else
@@ -563,6 +596,16 @@ if IS_TEAMCUE or IS_LOOKAHEAD:
     TC_CACHE_URI = os.environ.get("TC_CACHE_URI", "s3://hudl-experiments-v1/finlay/teamcue/detr_cache_ckpt12_kit")
     input_data_config.append(InputData(channel_name="cache", data_source=TC_CACHE_URI))
     print(f"arm {TC_ARM or LA_ARM}: cache channel {TC_CACHE_URI}")
+
+if IS_V1X_MQ:
+    # labels for the new training losses (training only; inference needs neither): mask/depth sidecars for c1-c3, depth maps for c4.
+    if V1X_MQ_ARM in ("c4", "c5"):
+        input_data_config.append(InputData(channel_name="depth_vda", data_source=os.environ.get(
+            "MQ_DEPTH_URI", "s3://hudl-experiments-v1/finlay/depth_vda_large/motip_crossing_dataset_v1")))
+    elif V1X_MQ_ARM in ("c1", "c2", "c3", "c6", "c6n"):
+        input_data_config.append(InputData(channel_name="vis_sidecar", data_source=os.environ.get(
+            "MQ_VIS_URI", "s3://hudl-experiments-v1/finlay/vis_sidecar/motip_crossing_dataset_v1")))
+    print(f"mask/depth arm {V1X_MQ_ARM}")
 
 if IS_POOL:
     # caches are built over motip_pool_v2 (all 50 clips; v1's chunks are identical): pool-s1 = stage-1 detector, pool-v2 = ckpt_12's

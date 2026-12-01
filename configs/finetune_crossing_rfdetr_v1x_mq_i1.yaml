@@ -1,0 +1,17 @@
+# I1 of the 2026-11-27 mask/depth comparison: run A + FDTA's Identity Adapter as implemented in their code (models/motip/id_embed_loss.py
+# ID_EMBED_MODE fdta): GIoU >= 0.5 matched queries, harmonic-mean GIoU pair weights, tau 0.1, 3-layer ReLU head (256-256-256), no epoch-0 loss, no hard-negative
+# up-weighting. Weight 1.0 as in FDTA; their loss is a SUM over 10-frame chunks (a 30-frame clip = 3 chunks) while ours is one window value, so the
+# effective weight differs; their head trains at the base LR (1e-4) = 5 x our 2e-5 (LR_ID_EMBED_HEAD_SCALE). Control = run A.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_rinkdist_fix.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_i1
+ID_EMBED_LOSS: True
+ID_EMBED_MODE: fdta
+ID_EMBED_LOSS_WEIGHT: 1.0
+ID_EMBED_TEMP: 0.1
+ID_EMBED_HIDDEN: 256
+ID_EMBED_DIM: 256
+ID_EMBED_GIOU_MIN: 0.5
+ID_EMBED_MIN_EPOCH: 1
+LR_ID_EMBED_HEAD_SCALE: 5.0
+ID_EMBED_TEAM: False
+ID_EMBED_LOG_DETR_GRAD_EVERY: 0

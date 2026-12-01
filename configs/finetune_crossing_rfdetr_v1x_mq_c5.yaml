@@ -1,0 +1,30 @@
+# C5 of the 2026-11-27/28 mask/depth comparison: run A + ALL THREE FDTA adapters together, each as ported in this repo:
+#   Spatial Adapter  (SPATIAL_ADAPTER, models/motip/spatial_adapter.py): depth distillation + decoder depth cross-attention (arm C4),
+#   Identity Adapter (ID_EMBED_MODE fdta, models/motip/id_embed_loss.py): GIoU-quality contrastive loss (arm I1),
+#   Temporal Adapter (TEMPORAL_ADAPTER, models/motip/temporal_adapter.py): causal transformer over each track's history (zero-init gate).
+# Control = run A. Depth maps come through the depth_vda channel.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_rinkdist_fix.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_c5
+SPATIAL_ADAPTER: True
+SPATIAL_ADAPTER_BINS: 150
+SPATIAL_ADAPTER_DMAX: 256.0
+SPATIAL_ADAPTER_FG_WEIGHT: 6.0
+SPATIAL_ADAPTER_LOSS_WEIGHT: 1.0
+DEPTH_DIR: /opt/ml/input/data/depth_vda
+ID_EMBED_LOSS: True
+ID_EMBED_MODE: fdta
+ID_EMBED_LOSS_WEIGHT: 1.0
+ID_EMBED_TEMP: 0.1
+ID_EMBED_HIDDEN: 256
+ID_EMBED_DIM: 256
+ID_EMBED_GIOU_MIN: 0.5
+ID_EMBED_MIN_EPOCH: 1
+LR_ID_EMBED_HEAD_SCALE: 5.0
+ID_EMBED_TEAM: False
+ID_EMBED_LOG_DETR_GRAD_EVERY: 0
+TEMPORAL_ADAPTER: True
+TEMPORAL_ADAPTER_LAYERS: 6
+TEMPORAL_ADAPTER_GATE_INIT: 0.0
+TEMPORAL_ADAPTER_MAX_STEPS: 0
+LR_TEMPORAL_ADAPTER_SCALE: 5.0
+LR_TEMPORAL_GATE_SCALE: 100.0
