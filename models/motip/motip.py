@@ -100,12 +100,17 @@ class MOTIP(nn.Module):
         match kwargs["part"]:
             case "detr":
                 frames = kwargs["frames"]
+                priors = kwargs.get("priors")      # PRIOR_QUERIES: (boxes (N, K, 4), valid (N, K)) or None
                 if "use_checkpoint" in kwargs:
+                    if priors is not None:
+                        return checkpoint(self.detr, frames, priors, use_reentrant=False)
                     return checkpoint(
                         self.detr, frames,
                         use_reentrant=False,
                     )
                 else:
+                    if priors is not None:
+                        return self.detr(samples=frames, priors=priors)
                     return self.detr(samples=frames)
             case "trajectory_modeling":
                 seq_info = kwargs["seq_info"]
@@ -225,6 +230,9 @@ class MOTIP(nn.Module):
         _rdb = getattr(self.id_decoder, "rink_dist_bias", None) if self.id_decoder is not None else None
         if _rdb is not None:
             out["rink_dist_bias_absmax"] = float(_rdb.cross.detach().abs().max())
+        _fyb = getattr(self.id_decoder, "feet_y_bias", None) if self.id_decoder is not None else None
+        if _fyb is not None:
+            out["feet_y_bias_absmax"] = float(_fyb.cross.detach().abs().max())
         if self.anchor_scale is not None:
             out["box_scale_mean"] = float(self.anchor_scale.detach().abs().mean())
             out["box_scale_max"] = float(self.anchor_scale.detach().abs().max())

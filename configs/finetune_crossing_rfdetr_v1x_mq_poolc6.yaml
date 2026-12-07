@@ -1,0 +1,8 @@
+# 2026-12-05: poolc6 = run A + C6 (FDTA identity loss + mask-quality weights + depth-order head) on the full-clip pool (= pool arm's data).
+# Same as finetune_crossing_rfdetr_v1x_mq_pool.yaml with the C6 recipe underneath. C6's mask / depth labels for the pool come from
+# s3://hudl-experiments-v1/finlay/vis_sidecar/motip_pool_v2f (built 2026-12-05 the v1 way on the cu50 manifest's crossing runs:
+# /home/ubuntu/scratch-v1x/pool_vis/pool_vis_runs.py + pool_vis_worker.py); uniform windows have no labels, as in v1.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_c6.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_poolc6
+SAMPLE_MANIFEST: manifests/cu50.json
+SAMPLE_MANIFEST_SAMPLES: 5721

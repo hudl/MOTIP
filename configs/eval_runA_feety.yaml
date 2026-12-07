@@ -1,0 +1,12 @@
+# Eval config of arm FY (2026-12-03, obsidian-vault/sessions/2026-11-27-mask-depth-losses.md Addendum 10): run A's eval config
+# (eval_gen_f14a59fa42.yaml, recipe rinkdist60) + FEET_Y_BIAS, written out in full so it does not depend on a generated file.
+# The tracker loads checkpoints with strict=False: an FY checkpoint evaluated WITHOUT this flag silently drops its feet-y tables.
+# With run A's checkpoint (no feet-y tables) the tables stay at their zero init, so tracks must equal run A's (parity check).
+SUPER_CONFIG_PATH: ./configs/eval_stage2_rfdetr_hockey.yaml
+MISS_TOLERANCE: 60
+REL_PE_LENGTH: 60
+RINK_DIST_BIAS: true
+SPATIAL_ANCHOR: true
+SPATIAL_ANCHOR_SCALE_INIT: 0.0
+FEET_Y_BIAS: true
+FEET_Y_BIAS_SELF_ATTN: true

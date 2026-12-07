@@ -1,0 +1,7 @@
+# Low detection threshold arm of the 2026-12-03 occludee-dropout test (obsidian-vault/sessions/2026-11-27-mask-depth-losses.md, Addendum 8).
+# Run A's eval config (eval_gen_f14a59fa42.yaml) with DET_THRESH 0.1 instead of the inherited 0.5. Needs embeds cached at 0.1
+# (tracker kwarg det_thresh '0.1' -> embeds_motip_detr_t01.pt, computed in the pod). NEWBORN_THRESH stays 0.5: detections between
+# 0.1 and 0.5 can only continue an existing trajectory, never start one.
+SUPER_CONFIG_PATH: ./configs/eval_gen_f14a59fa42.yaml
+DET_THRESH: 0.1
+NEWBORN_THRESH: 0.5
