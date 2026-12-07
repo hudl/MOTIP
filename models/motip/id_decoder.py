@@ -24,6 +24,7 @@ class IDDecoder(nn.Module):
             use_shared_aux_head: bool,
             lookahead: dict | None = None,
             rink_dist_bias: dict | None = None,
+            feet_y_bias: dict | None = None,
     ):
         super().__init__()
 
@@ -109,6 +110,12 @@ class IDDecoder(nn.Module):
         if rink_dist_bias is not None:
             from models.motip.rink_dist_bias import RinkDistBias
             self.rink_dist_bias = RinkDistBias(num_layers=self.num_layers, n_heads=self.n_heads, **rink_dist_bias)
+        # Front/behind (signed feet-y) attention bias (cfg FEET_Y_BIAS, default off: no module, no parameters, forward
+        # unchanged): models/motip/feet_y_bias.py. Zero-initialised tables, so step 0 == the decoder without it.
+        self.feet_y_bias = None
+        if feet_y_bias is not None:
+            from models.motip.feet_y_bias import FeetYBias
+            self.feet_y_bias = FeetYBias(num_layers=self.num_layers, n_heads=self.n_heads, **feet_y_bias)
         pass
 
     def forward(self, seq_info, use_decoder_checkpoint):
@@ -166,10 +173,21 @@ class IDDecoder(nn.Module):
             if self.rink_dist_bias.self_ is not None and self.num_layers > 1:
                 _u_flat = einops.rearrange(_u_xy, "b g t n c -> (b g t) n c")
                 dist_self = self.rink_dist_bias.interp(_u_flat, _u_flat)
-                # a float attn_mask goes with a float key_padding_mask (same masking, no mixed-type deprecation path)
-                self_attn_key_padding_mask = torch.masked_fill(
-                    self_attn_key_padding_mask.float(), mask=self_attn_key_padding_mask, value=float("-inf"),
-                ).to(self.dtype)
+        # Front/behind bias: signed feet-y offsets (box heights) from seq_info['{trajectory,unknown}_boxes'].
+        fy_cross, fy_self = None, None
+        if self.feet_y_bias is not None:
+            fy_cross = self.feet_y_bias.interp(
+                einops.rearrange(seq_info["unknown_boxes"], "b g t n c -> (b g) (t n) c"),
+                einops.rearrange(seq_info["trajectory_boxes"], "b g t n c -> (b g) (t n) c"),
+            )
+            if self.feet_y_bias.self_ is not None and self.num_layers > 1:
+                _u_bx = einops.rearrange(seq_info["unknown_boxes"], "b g t n c -> (b g t) n c")
+                fy_self = self.feet_y_bias.interp(_u_bx, _u_bx)
+        if dist_self is not None or fy_self is not None:
+            # a float attn_mask goes with a float key_padding_mask (same masking, no mixed-type deprecation path)
+            self_attn_key_padding_mask = torch.masked_fill(
+                self_attn_key_padding_mask.float(), mask=self_attn_key_padding_mask, value=float("-inf"),
+            ).to(self.dtype)
         # Change Cross-Attn key_padding_mask and attn_mask to float:
         cross_attn_key_padding_mask = torch.masked_fill(
             cross_attn_key_padding_mask.float(),
@@ -196,7 +214,7 @@ class IDDecoder(nn.Module):
                     unknown_embeds, trajectory_embeds,
                     self_attn_key_padding_mask, cross_attn_key_padding_mask,
                     cross_attn_mask, rel_pe_idxs,
-                    dist_cross, dist_self,
+                    dist_cross, dist_self, fy_cross, fy_self,
                     use_reentrant=False,
                 )
             else:
@@ -210,6 +228,8 @@ class IDDecoder(nn.Module):
                     rel_pe_idx=rel_pe_idxs,
                     dist_cross=dist_cross,
                     dist_self=dist_self,
+                    fy_cross=fy_cross,
+                    fy_self=fy_self,
                 )
 
             _unknown_id_logits = self.embed_to_word_layers[layer](unknown_embeds[..., -self.id_dim:])
@@ -240,12 +260,17 @@ class IDDecoder(nn.Module):
             rel_pe_idx: torch.Tensor,
             dist_cross=None,
             dist_self=None,
+            fy_cross=None,
+            fy_self=None,
     ):
         _B, _G, _T, _N, _ = trajectory_embeds.shape
         _curr_B, _curr_G, _curr_T, _curr_N, _ = unknown_embeds.shape
         if layer > 0:   # use self-attention to transfer information between unknown features (same time step)
             self_unknown_embeds = einops.rearrange(unknown_embeds, "b g t n c -> (b g t) n c").contiguous()
             _self_bias = self.rink_dist_bias.self_bias(layer, dist_self) if dist_self is not None else None
+            if fy_self is not None:
+                _fy = self.feet_y_bias.self_bias(layer, fy_self)
+                _self_bias = _fy if _self_bias is None else _self_bias + _fy
             self_out, _ = self.self_attn_layers[layer - 1](
                 query=self_unknown_embeds, key=self_unknown_embeds, value=self_unknown_embeds,
                 key_padding_mask=self_attn_key_padding_mask,
@@ -264,6 +289,9 @@ class IDDecoder(nn.Module):
         if dist_cross is not None:
             cross_attn_mask_with_rel_pe = cross_attn_mask_with_rel_pe + \
                 self.rink_dist_bias.cross_bias(layer, dist_cross).to(cross_attn_mask_with_rel_pe.dtype)
+        if fy_cross is not None:
+            cross_attn_mask_with_rel_pe = cross_attn_mask_with_rel_pe + \
+                self.feet_y_bias.cross_bias(layer, fy_cross).to(cross_attn_mask_with_rel_pe.dtype)
         # Apply cross-attention:
         cross_out, _ = self.cross_attn_layers[layer](
             query=cross_unknown_embeds, key=cross_trajectory_embeds, value=cross_trajectory_embeds,

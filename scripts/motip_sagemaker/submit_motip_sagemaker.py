@@ -98,6 +98,18 @@ ENTRYPOINTS = {
     "rfdetr-v1x-mq-c6": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
     "rfdetr-v1x-mq-a2": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
     "rfdetr-v1x-mq-c6n": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",   # c6 without the rink-distance bias (no rink XY in the model)
+    # 2026-12-03: dd = run A + inference-faithful token dropping (AUG_DET_DROP); no extra channel.
+    "rfdetr-v1x-mq-dd": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
+    # 2026-12-03: fy = run A + the front/behind (signed feet-y) attention bias (FEET_Y_BIAS); no extra channel.
+    "rfdetr-v1x-mq-fy": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
+    # 2026-12-03: dd2 = dd with the drop rate pinned to the inference dropout rate (AUG_DET_DROP_RATE 0.11); no extra channel.
+    "rfdetr-v1x-mq-dd2": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
+    # 2026-12-04: pool = run A recipe on the full-clip pool with frames (motip_pool_v2f, manifests/cu50.json); train channel = that pool.
+    "rfdetr-v1x-mq-pool": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
+    # 2026-12-05: poolc6 = pool data + the C6 recipe; vis_sidecar channel = the pool's own mask / depth labels (vis_sidecar/motip_pool_v2f).
+    "rfdetr-v1x-mq-poolc6": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
+    # 2026-12-04: pq = run A + track-anchored prior queries (PRIOR_QUERIES, models/motip/prior_queries.py); v1 data, no extra channel.
+    "rfdetr-v1x-mq-pq": "motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh",
     "rfdetr-v1x-mq-i1": "motip_sm_entrypoint_rfdetr_v1x_mq.sh",   # run A + FDTA Identity Adapter (GIoU-quality contrastive loss); no extra channel
     # resumes of the two failed jobs from their last checkpoint (same output prefix as the original arm; optimizer + scheduler restored)
     "rfdetr-v1x-mq-resume-b": "motip_sm_entrypoint_rfdetr_v1x_mq_resume.sh",
@@ -241,6 +253,8 @@ elif IS_RFDETR_V1X:
     INSTANCE_TYPE = "ml.g5.12xlarge"
     NUM_INSTANCES = 1
     MAX_RUNTIME = 30 * 3600  # estimate ~10-15 h for 13 epochs (see the 2026-11-19 session note); 30 h cap
+    if V1X_MQ_ARM in ("pool", "poolc6"):   # 2026-12-04: same recipe, full-clip pool with frames + players only (see finetune_crossing_rfdetr_v1x_mq_pool.yaml)
+        DATA_BUCKET_PREFIX = "s3://hudl-experiments-v1/faceoff/metaflow/data/tracking_workgroup/tracking_experiments/motip_pool_v2f"
     if IS_V1X_MQ_RESUME:
         MAX_RUNTIME = (7 if V1X_MQ_ARM == "b" else 14) * 3600   # b: epochs 10-12 (~4 h); c4: epochs 6-12 (~10-11 h)
     if IS_V1X_RINKDIST_FIX_RESUME:
@@ -432,7 +446,7 @@ compute_config = Compute(
     instance_type=INSTANCE_TYPE,
     instance_count=NUM_INSTANCES,
     keep_alive_period_in_seconds=0,
-    volume_size_in_gb=100 if (IS_REAL or IS_RFDETR_STAGE1_REAL or IS_RFDETR_NATIVE_STAGE1 or IS_AMF_STAGE2 or IS_AMF_STAGE2_RESUME or IS_AMF_STAGE2_RESUME2 or IS_AMF_STAD_STAGE2 or IS_AMF_STAD_STAGE3 or IS_AMF_STAD_STAGE3B or IS_AMF_STAD_STAGE3B_CONTINUE or IS_STAD_ABLATION) else 150 if (IS_RFDETR_CROSSING_FINETUNE_S2 or IS_RFDETR_CROSSING_FINETUNE_S1_LONG) else 50,
+    volume_size_in_gb=100 if (IS_REAL or IS_RFDETR_STAGE1_REAL or IS_RFDETR_NATIVE_STAGE1 or IS_AMF_STAGE2 or IS_AMF_STAGE2_RESUME or IS_AMF_STAGE2_RESUME2 or IS_AMF_STAD_STAGE2 or IS_AMF_STAD_STAGE3 or IS_AMF_STAD_STAGE3B or IS_AMF_STAD_STAGE3B_CONTINUE or IS_STAD_ABLATION) else 150 if (IS_RFDETR_CROSSING_FINETUNE_S2 or IS_RFDETR_CROSSING_FINETUNE_S1_LONG) else 300 if V1X_MQ_ARM in ("pool", "poolc6") else 50,
 )
 output_data_config = OutputDataConfig(s3_output_path=f"{OUTPUT_BUCKET_PREFIX}/output")
 checkpoint_config = CheckpointConfig(
@@ -602,9 +616,10 @@ if IS_V1X_MQ:
     if V1X_MQ_ARM in ("c4", "c5"):
         input_data_config.append(InputData(channel_name="depth_vda", data_source=os.environ.get(
             "MQ_DEPTH_URI", "s3://hudl-experiments-v1/finlay/depth_vda_large/motip_crossing_dataset_v1")))
-    elif V1X_MQ_ARM in ("c1", "c2", "c3", "c6", "c6n"):
+    elif V1X_MQ_ARM in ("c1", "c2", "c3", "c6", "c6n", "poolc6"):
         input_data_config.append(InputData(channel_name="vis_sidecar", data_source=os.environ.get(
-            "MQ_VIS_URI", "s3://hudl-experiments-v1/finlay/vis_sidecar/motip_crossing_dataset_v1")))
+            "MQ_VIS_URI", "s3://hudl-experiments-v1/finlay/vis_sidecar/"
+            + ("motip_pool_v2f" if V1X_MQ_ARM == "poolc6" else "motip_crossing_dataset_v1"))))
     print(f"mask/depth arm {V1X_MQ_ARM}")
 
 if IS_POOL:

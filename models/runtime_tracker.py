@@ -227,9 +227,20 @@ class RuntimeTracker:
         self.n_stats = {"born": 0, "confirmed": 0, "dropped": 0, "blocked_newborns": 0}
         return
 
+    def _detr_with_priors(self, image):
+        """Detector forward; with PRIOR_QUERIES the previous frame's confident boxes seed the last query slots (prior_queries.py)."""
+        pq = getattr(getattr(get_model(self.model), "detr", None), "prior_queries", None)
+        if pq is None:
+            return self.model(frames=image, part="detr")
+        from models.motip.prior_queries import inference_priors
+        prev = getattr(self, "_pq_prev", None)
+        detr_out = self.model(frames=image, part="detr", **({"priors": prev} if prev is not None else {}))
+        self._pq_prev = inference_priors(detr_out, self.num_classes, pq.max_priors, pq.infer_thresh, pq.infer_nms)
+        return detr_out
+
     @torch.no_grad()
     def update(self, image, suppress_boxes=None, _det_cache=None, rink_H=None, frame_bgr=None):
-        detr_out = self.model(frames=image, part="detr")
+        detr_out = self._detr_with_priors(image)
         scores, categories, boxes, output_embeds = self._get_activate_detections(detr_out=detr_out)
         kit = self._kit_from_frame(frame_bgr, boxes) if (self.team_cue and frame_bgr is not None) else None
         if _det_cache is not None:
@@ -1441,7 +1452,7 @@ class FixedLagTracker:
     def update(self, image, suppress_boxes=None, _det_cache=None, rink_H=None, frame_bgr=None) -> list:
         """RuntimeTracker.update with the DETR forward run once for all hypotheses. Returns the frames ready now."""
         trk = self.tracker
-        detr_out = trk.model(frames=image, part="detr")
+        detr_out = trk._detr_with_priors(image)
         scores, categories, boxes, output_embeds = trk._get_activate_detections(detr_out=detr_out)
         kit = trk._kit_from_frame(frame_bgr, boxes) if (trk.team_cue and frame_bgr is not None) else None
         if _det_cache is not None:

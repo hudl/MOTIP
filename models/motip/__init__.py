@@ -257,12 +257,16 @@ def _build_rf_detr(config, detr_args):
     _block_size = rf_args.patch_size * rf_args.num_windows
 
     class _RFDETRWithOutputs(_nn.Module):
-        def __init__(self, base, block_size):
+        def __init__(self, base, block_size, prior_queries=None):
             super().__init__()
             self.base = base
             self._hs_last = None
             self._block_size = block_size
             base.transformer.register_forward_hook(self._capture_hs)
+            # PRIOR_QUERIES (models/motip/prior_queries.py): None keeps the module and its parameter out of the model.
+            self.prior_queries = prior_queries
+            if prior_queries is not None:
+                prior_queries.attach(base.transformer.decoder)
 
         def _capture_hs(self, module, inp, out):
             hs = out[0]   # (layers, B, Q, D); None in enc-only two_stage path
@@ -284,10 +288,18 @@ def _build_rf_detr(config, detr_args):
             mask = _F.pad(mask.float(), [0, pad_w, 0, pad_h], value=1.0).bool()
             return _NestedTensor(tensors, mask)
 
-        def forward(self, samples):
+        def forward(self, samples, priors=None):
             samples = self._pad_to_block(samples)
             samples.no_padding = False  # rfdetr 1.10.0 backbone requires this attr
-            result = self.base(samples=samples)
+            if self.prior_queries is None:
+                assert priors is None, "priors given but PRIOR_QUERIES is off"
+                result = self.base(samples=samples)
+            else:
+                self.prior_queries.set(priors)
+                try:
+                    result = self.base(samples=samples)
+                finally:
+                    self.prior_queries.set(None)
             if self._hs_last is not None:
                 result['outputs'] = self._hs_last[-1]
             _ad = getattr(self.base, 'spatial_adapter', None)
@@ -297,7 +309,14 @@ def _build_rf_detr(config, detr_args):
                                                     device=_ad.last['logits'].device)
             return result
 
-    detr_model = _RFDETRWithOutputs(_base, block_size=_block_size)
+    _pq = None
+    if config.get("PRIOR_QUERIES", False):
+        assert rf_args.two_stage and rf_args.bbox_reparam, "PRIOR_QUERIES needs DETR_TWO_STAGE and RFDETR_BBOX_REPARAM (plain-box refpoints)."
+        from .prior_queries import PriorQueries
+        _pq = PriorQueries(dim=rf_args.hidden_dim, max_priors=int(config.get("PRIOR_QUERIES_MAX", 30)),
+                           infer_thresh=float(config.get("PRIOR_QUERIES_INFER_THRESH", 0.5)),
+                           infer_nms=float(config.get("PRIOR_QUERIES_INFER_NMS", 0.8)))
+    detr_model = _RFDETRWithOutputs(_base, block_size=_block_size, prior_queries=_pq)
 
     # --- Criterion: use RF-DETR's own IA-BCE criterion so stage-1 training is
     # identical to native RF-DETR training (same loss, same matcher, same LR schedule).
@@ -439,7 +458,14 @@ def build(config: dict):
             **({"knots_m": tuple(config["RINK_DIST_BIAS_KNOTS_M"])} if config.get("RINK_DIST_BIAS_KNOTS_M") else {}),
             self_attn=bool(config.get("RINK_DIST_BIAS_SELF_ATTN", True)),
         ) if config.get("RINK_DIST_BIAS", False) else None,
+        # Front/behind (signed feet-y) attention bias (models/motip/feet_y_bias.py), off by default.
+        feet_y_bias=dict(
+            **({"knots_h": tuple(config["FEET_Y_BIAS_KNOTS_H"])} if config.get("FEET_Y_BIAS_KNOTS_H") else {}),
+            self_attn=bool(config.get("FEET_Y_BIAS_SELF_ATTN", True)),
+        ) if config.get("FEET_Y_BIAS", False) else None,
     ) if config["ONLY_DETR"] is False else None
+    if config.get("FEET_Y_BIAS", False) and config.get("LOOKAHEAD", False):
+        raise NotImplementedError("LOOKAHEAD has its own forward (lookahead_forward), which does not apply FEET_Y_BIAS.")
     if config.get("RINK_DIST_BIAS", False):
         # Works with or without RINK_ANCHOR: the bias reads only the per-token feet XY (training: prepare_for_motip with the
         # rink sidecar, gated by data.rink.needs_rink_data; inference: RuntimeTracker keeps the XY history whenever the

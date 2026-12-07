@@ -203,8 +203,9 @@ def load_checkpoint(model, path, states=None, optimizer=None, scheduler=None):
             if (_k in ("anchor_scale", "module.anchor_scale")
                     or _k.startswith(("rink_anchor.", "module.rink_anchor.", "team_cue.", "module.team_cue.",
                                       "id_embed_head.", "module.id_embed_head.",
-                                      "temporal_adapter.", "module.temporal_adapter."))
-                    or ".lookahead." in _k or ".rink_dist_bias." in _k
+                                      "temporal_adapter.", "module.temporal_adapter.",
+                                      "detr.prior_queries.", "module.detr.prior_queries."))
+                    or ".lookahead." in _k or ".rink_dist_bias." in _k or ".feet_y_bias." in _k
                     or ".spatial_adapter." in _k or ".cross_attn_depth." in _k or ".norm_depth." in _k) \
                     and _k not in model_state:
                 model_state[_k] = _own[_k].clone()

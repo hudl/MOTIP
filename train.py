@@ -209,6 +209,10 @@ def train_engine(config: dict):
         _rdb = [(n, p) for n, p in model.named_parameters() if ".rink_dist_bias." in n]
         assert len(_rdb) > 0 and all(p.requires_grad for _, p in _rdb), "RINK_DIST_BIAS: no trainable rink_dist_bias parameters."
         logger.info(f"RINK_DIST_BIAS on: {sum(p.numel() for _, p in _rdb):,} params, lr x{config.get('LR_RINK_DIST_BIAS_SCALE', 1.0)}.")
+    if config.get("FEET_Y_BIAS", False):
+        _fyb = [(n, p) for n, p in model.named_parameters() if ".feet_y_bias." in n]
+        assert len(_fyb) > 0 and all(p.requires_grad for _, p in _fyb), "FEET_Y_BIAS: no trainable feet_y_bias parameters."
+        logger.info(f"FEET_Y_BIAS on: {sum(p.numel() for _, p in _fyb):,} params, lr x{config.get('LR_FEET_Y_BIAS_SCALE', 1.0)}.")
     if config.get("ID_EMBED_LOSS", False):
         _head = [(n, p) for n, p in model.named_parameters() if n.startswith("id_embed_head.")]
         assert len(_head) > 0, "ID_EMBED_LOSS: the model has no id_embed_head."
@@ -320,6 +324,15 @@ def train_engine(config: dict):
             prefix="val",
         )
 
+    # AUG_DET_DROP_RATE (DD2): one controller for the whole run (its threshold carries over epochs; restarts from
+    # AUG_DET_DROP_SCORE after a resume and re-converges within ~100 steps). See models/motip/det_drop.py.
+    _det_drop_ctrl = None
+    if config.get("AUG_DET_DROP", False) and config.get("AUG_DET_DROP_RATE") is not None:
+        from models.motip.det_drop import DropRateController
+        _det_drop_ctrl = DropRateController(target=float(config["AUG_DET_DROP_RATE"]),
+                                            init=float(config.get("AUG_DET_DROP_SCORE", config["DET_THRESH"])),
+                                            gain=float(config.get("AUG_DET_DROP_RATE_GAIN", 0.05)))
+        logger.info(f"AUG_DET_DROP_RATE on: target {_det_drop_ctrl.target}, start threshold {_det_drop_ctrl.thresh}, gain {_det_drop_ctrl.gain}.")
     for epoch in range(train_states["start_epoch"], config["EPOCHS"]):
         logger.info(log=f"Start training epoch {epoch}. LR (group 0 / last): "
                         f"{optimizer.param_groups[0]['lr']:.6e} / {optimizer.param_groups[-1]['lr']:.6e}.")
@@ -390,9 +403,19 @@ def train_engine(config: dict):
             detr_cache=detr_cache,
             id_embed_criterion=id_embed_criterion,
             id_embed_log_detr_grad_every=int(config.get("ID_EMBED_LOG_DETR_GRAD_EVERY", 0)),
+            det_drop=dict(score=float(config.get("AUG_DET_DROP_SCORE", config["DET_THRESH"])), iou=float(config.get("AUG_DET_DROP_IOU", 0.5)),
+                          prob=float(config.get("AUG_DET_DROP_PROB", 1.0)), num_classes=config.get("NUM_CLASSES"),
+                          num_id_vocabulary=config["NUM_ID_VOCABULARY"], controller=_det_drop_ctrl) if config.get("AUG_DET_DROP", False) else None,
             spatial_adapter=dict(num_bins=int(config.get("SPATIAL_ADAPTER_BINS", 150)), dmin=float(config.get("SPATIAL_ADAPTER_DMIN", 1e-3)),
                                  dmax=float(config.get("SPATIAL_ADAPTER_DMAX", 256.0)), fg_weight=float(config.get("SPATIAL_ADAPTER_FG_WEIGHT", 6.0)),
                                  weight=float(config.get("SPATIAL_ADAPTER_LOSS_WEIGHT", 1.0))) if config.get("SPATIAL_ADAPTER", False) else None,
+            prior_queries=dict(k=int(config.get("PRIOR_QUERIES_MAX", 30)), p_none=float(config.get("PRIOR_QUERIES_P_NONE", 0.15)),
+                               p_drop=float(config.get("PRIOR_QUERIES_P_DROP", 0.2)),
+                               center_sigma=float(config.get("PRIOR_QUERIES_CENTER_SIGMA", 0.2)),
+                               scale_sigma=float(config.get("PRIOR_QUERIES_SCALE_SIGMA", 0.1)),
+                               p_stale=float(config.get("PRIOR_QUERIES_P_STALE", 0.5)),
+                               n_false=float(config.get("PRIOR_QUERIES_N_FALSE", 0.5)),
+                               seed=int(config.get("SEED", 42)) + 1000 * epoch) if config.get("PRIOR_QUERIES", False) else None,
         )
 
         _cue_line = {k: round(float(train_metrics.metrics[k].global_average), 4) for k in list(train_metrics.metrics.keys()) if str(k).startswith("cue_")}
@@ -503,9 +526,19 @@ def train_one_epoch(
         # gradient on the detector parameters (0 = never; an extra autograd.grad, for smoke tests).
         id_embed_criterion=None,
         id_embed_log_detr_grad_every: int = 0,
+        # AUG_DET_DROP: dict(score, iou, prob, num_classes, num_id_vocabulary) or None (off); see models/motip/det_drop.py
+        det_drop: dict | None = None,
         spatial_adapter: dict | None = None,
+        # PRIOR_QUERIES: kwargs of models.motip.prior_queries.training_priors (+ k, seed) or None (off)
+        prior_queries: dict | None = None,
 ):
     current_last_checkpoint_idx = 0
+    _pq_gen = None
+    if prior_queries is not None:
+        assert detr_cache is None, "PRIOR_QUERIES changes the detector's outputs, it cannot read DETR_CACHE_DIR."
+        from models.motip.prior_queries import training_priors as _training_priors
+        prior_queries = dict(prior_queries)
+        _pq_gen = torch.Generator().manual_seed(int(prior_queries.pop("seed")) + accelerator.process_index)
     if id_embed_log_detr_grad_every > 0 and accelerator.num_processes > 1:
         # An extra torch.autograd.grad(retain_graph=True) inside a DDP step is unsupported by DDP: smoke tests only.
         logger.warning("ID_EMBED_LOG_DETR_GRAD_EVERY > 0 is single-process only (autograd.grad inside DDP); disabled.")
@@ -588,6 +621,17 @@ def train_one_epoch(
             # Select the training and no_grad frames:
             detr_train_frames = nested_tensor_index_select(images, dim=1, index=detr_train_frame_idxs)
             detr_no_grad_frames = nested_tensor_index_select(images, dim=1, index=detr_no_grad_frame_idxs)
+            # PRIOR_QUERIES: per-frame prior boxes (B, T, K, 4), split and flattened exactly like the frames.
+            _pq_train = _pq_no_grad = None
+            if prior_queries is not None:
+                _pqb, _pqv = _training_priors(annotations, generator=_pq_gen, **prior_queries)
+                _pqb, _pqv = _pqb.to(device), _pqv.to(device)
+
+                def _pq_pick(idx):
+                    return (einops.rearrange(_pqb[:, idx], "b t k c -> (b t) k c").contiguous(),
+                            einops.rearrange(_pqv[:, idx], "b t k -> (b t) k").contiguous())
+                _pq_train, _pq_no_grad = _pq_pick(detr_train_frame_idxs), _pq_pick(detr_no_grad_frame_idxs)
+                metrics.update(name="pq_priors_per_frame", value=_pqv.float().sum(-1).mean().item())
 
             # Prepare for the DETR forward function, turn the (B, T, ...) images to (B*T, ...) (or said flatten):
             detr_train_frames.tensors = einops.rearrange(detr_train_frames.tensors, "b t c h w -> (b t) c h w").contiguous()
@@ -606,16 +650,18 @@ def train_one_epoch(
                 with torch.no_grad(), _frozen_autocast:
                     if detr_num_checkpoint_frames == 0 or detr_num_checkpoint_frames * 4 >= len(detr_no_grad_frames):
                         # Directly forward the no_grad frames:
-                        detr_no_grad_outputs = model(frames=detr_no_grad_frames, part="detr")
+                        detr_no_grad_outputs = model(frames=detr_no_grad_frames, part="detr", priors=_pq_no_grad)
                     else:
                         # Split the no_grad frames into batched iterations (reduce the memory usage):
                         detr_no_grad_outputs = None
-                        for batch_samples in batch_iterator(
+                        for _bi, batch_samples in enumerate(batch_iterator(
                             detr_num_checkpoint_frames * 4,
                             detr_no_grad_frames,
-                        ):
+                        )):
                             batch_frames = batch_samples[0]
-                            _ = model(frames=batch_frames, part="detr")
+                            _sl = slice(_bi * detr_num_checkpoint_frames * 4, (_bi + 1) * detr_num_checkpoint_frames * 4)
+                            _ = model(frames=batch_frames, part="detr",
+                                      priors=None if _pq_no_grad is None else (_pq_no_grad[0][_sl], _pq_no_grad[1][_sl]))
                             detr_no_grad_outputs = tensor_dict_cat(detr_no_grad_outputs, _, dim=0)
             else:                               # no no_grad frames
                 detr_no_grad_outputs = None
@@ -624,16 +670,18 @@ def train_one_epoch(
             if detr_num_train_frames > 0:
                 if detr_num_checkpoint_frames == 0 or detr_num_checkpoint_frames >= len(detr_train_frames):
                     # Directly forward the training frames:
-                    detr_train_outputs = model(frames=detr_train_frames, part="detr")
+                    detr_train_outputs = model(frames=detr_train_frames, part="detr", priors=_pq_train)
                 else:
                     # Split the training frames into batched iterations (reduce the memory usage):
                     detr_train_outputs = None
-                    for batch_samples in batch_iterator(
+                    for _bi, batch_samples in enumerate(batch_iterator(
                         detr_num_checkpoint_frames,
                         detr_train_frames,
-                    ):
+                    )):
                         batch_frames = batch_samples[0]
-                        _ = model(frames=batch_frames, part="detr", use_checkpoint=True)
+                        _sl = slice(_bi * detr_num_checkpoint_frames, (_bi + 1) * detr_num_checkpoint_frames)
+                        _ = model(frames=batch_frames, part="detr", use_checkpoint=True,
+                                  priors=None if _pq_train is None else (_pq_train[0][_sl], _pq_train[1][_sl]))
                         detr_train_outputs = tensor_dict_cat(detr_train_outputs, _, dim=0)
             else:
                 detr_train_outputs = None
@@ -673,10 +721,24 @@ def train_one_epoch(
             _G, _, _N = annotations[0][0]["trajectory_id_labels"].shape
             # Need to prepare for MOTIP:
             _rink_batch = rink_batch_from_metas(metas) if rink_anchor else None
+            _lost = None
+            if det_drop is not None and "pred_logits" in detr_outputs:
+                from models.motip.det_drop import lost_gt_masks
+                _ctrl = det_drop.get("controller")
+                _score_thr = _ctrl.thresh if _ctrl is not None else det_drop["score"]
+                _lost = lost_gt_masks(detr_outputs, detr_indices, annotations, det_drop["num_classes"], _score_thr,
+                                      det_drop["iou"], det_drop["prob"])
+                _n_obj = sum(int(x.numel()) for x in _lost)
+                _n_lost = sum(int(x.sum()) for x in _lost)
+                metrics.update(name="det_drop_frac", value=(_n_lost / _n_obj) if _n_obj else 0.0)
+                if _ctrl is not None:
+                    metrics.update(name="det_drop_thresh", value=_score_thr)
+                    _ctrl.update(_n_lost, _n_obj, device=device)
             seq_info = prepare_for_motip(
                 detr_outputs=detr_outputs, annotations=annotations, detr_indices=detr_indices,
                 with_gt_boxes=id_criterion.use_spatial_loss,
                 rink=_rink_batch,
+                lost=_lost, num_id_vocabulary=det_drop["num_id_vocabulary"] if det_drop is not None else None,
             )
             if rink_anchor:
                 _tok_valid = torch.isfinite(seq_info["unknown_rink_xy"]).all(dim=-1)[~seq_info["unknown_masks"]]
@@ -996,6 +1058,14 @@ def get_param_groups(model, config) -> list[dict]:
                 param_groups.append({"params": p, "lr": base_lr * rdb_lr_scale, "lr_scale": rdb_lr_scale, "weight_decay": 0.0})
                 rdb_set.add(n)
 
+        # 4f2. Front/behind (signed feet-y) bias tables (zero-init): own LR multiplier, no weight decay.
+        fyb_set = set()
+        fyb_lr_scale = config.get("LR_FEET_Y_BIAS_SCALE", 1.0)
+        for n, p in model.named_parameters():
+            if ".feet_y_bias." in n and p.requires_grad:
+                param_groups.append({"params": p, "lr": base_lr * fyb_lr_scale, "lr_scale": fyb_lr_scale, "weight_decay": 0.0})
+                fyb_set.add(n)
+
         # 4g. Identity-loss projection head (new, randomly initialised): own LR multiplier; biases get no weight decay.
         head_set = set()
         head_lr_scale = config.get("LR_ID_EMBED_HEAD_SCALE", 1.0)
@@ -1023,7 +1093,7 @@ def get_param_groups(model, config) -> list[dict]:
 
         # 5. Remaining params: full base LR
         all_special = backbone_set | decoder_set | linproj_set | dict_set | anchor_set | rink_set | team_set | la_set \
-            | rdb_set | head_set | ta_set
+            | rdb_set | fyb_set | head_set | ta_set
         for n, p in model.named_parameters():
             if n not in all_special and p.requires_grad:
                 param_groups.append({"params": p, "lr": base_lr})
@@ -1229,8 +1299,13 @@ def rink_batch_from_metas(metas) -> dict:
     }
 
 
-def prepare_for_motip(detr_outputs, annotations, detr_indices, with_gt_boxes: bool = False, rink: dict | None = None):
-    """``rink`` (from ``rink_batch_from_metas``) also returns ``{trajectory,unknown}_rink_xy`` (B, G, T, N, 2): each token's
+def prepare_for_motip(detr_outputs, annotations, detr_indices, with_gt_boxes: bool = False, rink: dict | None = None,
+                      lost: list | None = None, num_id_vocabulary: int | None = None):
+    """``lost`` (AUG_DET_DROP, models/motip/det_drop.lost_gt_masks): per flattened frame, the GT objects the inference detector
+    would lose there; their trajectory and unknown tokens are masked and the unknown labels re-derived with the newborn rule
+    (needs ``num_id_vocabulary``).
+
+    ``rink`` (from ``rink_batch_from_metas``) also returns ``{trajectory,unknown}_rink_xy`` (B, G, T, N, 2): each token's
     feet in rink metres, projected from the *predicted* box of the detection it was built from with its own frame's
     homography (so training sees the noise inference does); NaN where invalid.
 
@@ -1273,6 +1348,10 @@ def prepare_for_motip(detr_outputs, annotations, detr_indices, with_gt_boxes: bo
                 _curr_unk_ann_idxs = annotations[b][t]["unknown_ann_idxs"][group, 0, :]
                 _curr_traj_masks = annotations[b][t]["trajectory_id_masks"][group, 0, :]
                 _curr_unk_masks = annotations[b][t]["unknown_id_masks"][group, 0, :]
+                if lost is not None:        # AUG_DET_DROP: tokens of objects the inference detector would lose here
+                    from models.motip.det_drop import drop_slots
+                    _curr_traj_masks = drop_slots(_curr_traj_masks, _curr_traj_ann_idxs, lost[flatten_idx])
+                    _curr_unk_masks = drop_slots(_curr_unk_masks, _curr_unk_ann_idxs, lost[flatten_idx])
                 # Fill the fields:
                 trajectory_id_labels[b, group, t] = annotations[b][t]["trajectory_id_labels"][group, 0, :]
                 unknown_id_labels[b, group, t] = annotations[b][t]["unknown_id_labels"][group, 0, :]
@@ -1291,6 +1370,10 @@ def prepare_for_motip(detr_outputs, annotations, detr_indices, with_gt_boxes: bo
                     unknown_gt_boxes[b, group, t, ~_curr_unk_masks] = gt_boxes[_curr_unk_ann_idxs[~_curr_unk_masks]]
                 pass
             pass
+    if lost is not None:
+        from models.motip.det_drop import relabel_newborn
+        assert num_id_vocabulary is not None, "AUG_DET_DROP needs num_id_vocabulary for the newborn relabel"
+        unknown_id_labels = relabel_newborn(trajectory_masks, unknown_id_labels, num_id_vocabulary)
     seq_info = {
         "trajectory_id_labels": trajectory_id_labels,
         "trajectory_times": trajectory_times,

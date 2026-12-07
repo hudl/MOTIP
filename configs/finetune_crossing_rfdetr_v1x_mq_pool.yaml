@@ -1,0 +1,13 @@
+# POOL: run A (v1x_rinkdist_fix) recipe, JOINT detector + ID decoder, on the full-clip pool with frames instead of the v1 crossing
+# windows (2026-12-04; obsidian-vault/sessions/2026-11-27-mask-depth-losses.md Addenda 12-13). Why: 76% of run A's persistent crossing
+# swaps start with the detector not giving the pair two good boxes, and the detector keeps the occluded player on clips it trained on
+# (score >= 0.5 82%) but not on held-out ones (50%), while the v1 set is already overlap-dense (97% of windows): it memorises ~35k frames.
+# Data: motip_pool_v2f = motip_pool_v2 (all 50 tracking_train clips / 47 games: 11 games v1 lacks; GT indexed by frame number, i.e.
+# without v1's misalignment) + img1 JPEGs (scripts/data_prep/ice_hockey/write_pool_frames.py, q90, native resolution as v1) and
+# players only (pool_players_only.py; v1 had no goalkeepers). Windows: manifests/cu50.json = 50% c1 crossing windows (crossing +-40
+# raw, step 4, length 20: run A's effective sampling) + 50% uniform step-4 length-20 windows over the full clips, 5,721 per epoch
+# (run A's budget). Everything else = run A. Control: run A and A2 (seed 43).
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_rinkdist_fix.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_pool
+SAMPLE_MANIFEST: manifests/cu50.json
+SAMPLE_MANIFEST_SAMPLES: 5721
