@@ -1,0 +1,20 @@
+# PQ: run A (v1x_rinkdist_fix) + track-anchored prior queries (PRIOR_QUERIES, models/motip/prior_queries.py; 2026-12-04,
+# obsidian-vault/sessions/2026-11-27-mask-depth-losses.md Addenda 15-16). The last PRIOR_QUERIES_MAX of the 300 RF-DETR decoder slots start
+# at prior boxes with the top slot learned content + a learned offset. Phase 0 (no training): oracle / tracker priors keep the occludee
+# 77% -> 88% but add duplicates (extra boxes 0.16 -> 3.5 per frame); training is meant to keep the gain and remove the duplicates.
+# Training priors: each GT box of the frame kept with 1 - P_DROP, centre jitter N(0, 0.2 wh), size log-normal 0.1 (about one frame of
+# motion + the detector box error), the previous window frame boxes of players who left with P_STALE, Poisson(N_FALSE) false priors,
+# no priors at all in P_NONE of frames. Inference: the detector own boxes of frame t-1 scoring >= INFER_THRESH (RuntimeTracker), so the
+# eval detector cache is built frame by frame with priors (NMS 0.8 on them: training priors never hold duplicates); nothing else changes. Same data / seed / schedule as run A.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_rinkdist_fix.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_pq
+PRIOR_QUERIES: True
+PRIOR_QUERIES_MAX: 30
+PRIOR_QUERIES_INFER_THRESH: 0.5
+PRIOR_QUERIES_INFER_NMS: 0.8
+PRIOR_QUERIES_P_NONE: 0.15
+PRIOR_QUERIES_P_DROP: 0.2
+PRIOR_QUERIES_CENTER_SIGMA: 0.2
+PRIOR_QUERIES_SCALE_SIGMA: 0.1
+PRIOR_QUERIES_P_STALE: 0.5
+PRIOR_QUERIES_N_FALSE: 0.5

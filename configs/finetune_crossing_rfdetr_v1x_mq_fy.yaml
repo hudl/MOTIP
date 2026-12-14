@@ -1,0 +1,12 @@
+# FY: run A (v1x_rinkdist_fix) + the front/behind (signed feet-y) attention bias (FEET_Y_BIAS, models/motip/feet_y_bias.py;
+# 2026-12-03, obsidian-vault/sessions/2026-11-27-mask-depth-losses.md Addendum 10). Run A's rink-distance bias sees only the
+# norm of the feet offset; at a crossing the lateral positions exchange but the front/behind order mostly holds (before/after
+# pairing on 1,260 contacts: image feet y 78.6% vs rink 2-D distance 72.8%). The new zero-init tables are a piecewise-linear
+# function of the signed feet-y offset in mean box heights, on the unknown -> trajectory cross-attention and the unknown <-> unknown
+# self-attention, next to the (unchanged) rink-distance bias; same LR multiplier as that bias. Separate from DD (not stacked), so
+# each is compared to run A on its own. Control: run A and A2 (seed 43). Inference: select_checkpoints.py --recipe mqfy60.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_rinkdist_fix.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_fy
+FEET_Y_BIAS: True
+FEET_Y_BIAS_SELF_ATTN: True
+LR_FEET_Y_BIAS_SCALE: 100.0

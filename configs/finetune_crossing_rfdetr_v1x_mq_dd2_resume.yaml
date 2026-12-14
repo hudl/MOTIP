@@ -1,0 +1,5 @@
+# In-job automatic resume of dd2 after a crash (the entrypoint restarts from the newest checkpoint): same recipe, RESUME_STATES keeps epoch / step.
+# The drop-rate controller restarts from AUG_DET_DROP_SCORE and re-converges within ~100 steps.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_dd2.yaml
+RESUME_STATES: True
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_dd2_resume

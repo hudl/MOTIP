@@ -1,0 +1,5 @@
+# C4 of the 2026-11-27 mask/depth comparison, RESUMED from its own checkpoint_5 after the job failed (host SIGKILL in epoch 6; depth maps now cached with a bounded cache).
+# Identical recipe; RESUME_STATES keeps epoch / global step; the entrypoint passes --resume-optimizer true --resume-scheduler true.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_c4.yaml
+RESUME_STATES: True
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_c4_resume
