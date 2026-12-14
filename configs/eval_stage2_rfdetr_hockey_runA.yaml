@@ -1,0 +1,9 @@
+# Inference settings of run A (v1x_rinkdist_fix epoch 12): stock hockey eval config plus the rink-distance bias.
+# Same content as the generated third_party/MOTIP/configs/eval_gen_f14a59fa42.yaml
+# (sip-tracking-experiments scripts/k8s_eval/select_checkpoints.py --recipe rinkdist60).
+MISS_TOLERANCE: 60
+REL_PE_LENGTH: 60
+RINK_DIST_BIAS: true
+SPATIAL_ANCHOR: true
+SPATIAL_ANCHOR_SCALE_INIT: 0.0
+SUPER_CONFIG_PATH: ./configs/eval_stage2_rfdetr_hockey.yaml

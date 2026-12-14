@@ -268,6 +268,21 @@ def _fixed_lag(cfg: dict, runtime_tracker):
     )
 
 
+# One entry per run_sequence_from_frames call (a segment) when the rink gate is on,
+# so the pipeline can write the clip's gate stats next to its tracks.
+RINK_GATE_LOG: list = []
+
+
+def _record_rink_gate(runtime_tracker, n_frames: int) -> None:
+    if getattr(runtime_tracker, "rink_gate", False):
+        RINK_GATE_LOG.append({
+            "frames": int(n_frames),
+            "fps": float(runtime_tracker.rink_fps),
+            "rink_stats": dict(runtime_tracker.rink_stats),
+            "gate_stats": dict(runtime_tracker.gate_stats),
+        })
+
+
 def _rink_H(rink: dict | None, t: int):
     """This call's t-th frame's image -> rink matrix, or None past the end / without transforms."""
     if rink is None or t >= len(rink["H"]):
@@ -374,6 +389,7 @@ def run_sequence_from_frames(
             logging.getLogger(__name__).info("rink gate stats: %s", runtime_tracker.rink_stats)
         if runtime_tracker.order_gate:
             logging.getLogger(__name__).info("order gate stats: %s", runtime_tracker.order_stats)
+        _record_rink_gate(runtime_tracker, len(results))
         return results
 
     # Normal path: run full model (DETR + ID decoder) per frame.
@@ -414,6 +430,7 @@ def run_sequence_from_frames(
     if lagger is not None or confirm is not None:
         _emit(lagger.finish() if lagger is not None else [], final=True)
     _log_lag(lagger.tracker if lagger is not None else runtime_tracker)
+    _record_rink_gate(lagger.tracker if lagger is not None else runtime_tracker, len(results))
     return results
 
 
