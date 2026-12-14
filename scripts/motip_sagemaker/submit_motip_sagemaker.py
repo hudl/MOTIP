@@ -31,7 +31,7 @@ from sagemaker.modules.configs import (
 )
 from sagemaker.modules.train import ModelTrainer
 
-STAGE = sys.argv[1] if len(sys.argv) > 1 else "stage1"  # "stage1" | "stage2" | "stage1-real" | "stage2-real" | "mgpu-smoke" | "stage1-amf" | "stage2-amf" | "stage2-amf-resume" | "stage3-amf-stad" | "rfdetr-stage1-hockey" | "rfdetr-stage1-real" | "rfdetr-native-stage1-real"
+STAGE = sys.argv[1] if len(sys.argv) > 1 else "rfdetr-v1x-mq-pool"  # default: the pool tracker (docs/HUDL_OPTIONS.md)  # "stage1" | "stage2" | "stage1-real" | "stage2-real" | "mgpu-smoke" | "stage1-amf" | "stage2-amf" | "stage2-amf-resume" | "stage3-amf-stad" | "rfdetr-stage1-hockey" | "rfdetr-stage1-real" | "rfdetr-native-stage1-real"
 
 ENTRYPOINTS = {
     "stage1": "motip_sm_entrypoint.sh",

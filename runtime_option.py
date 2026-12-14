@@ -13,7 +13,8 @@ def runtime_option():
     parser = argparse.ArgumentParser("Network training and evaluation script.", add_help=True)
 
     # Config file.
-    parser.add_argument("--config-path", type=str, default="./configs/r50_deformable_detr_motip_dancetrack.yaml")
+    # Default: the pool tracker's training recipe (docs/HUDL_OPTIONS.md).
+    parser.add_argument("--config-path", type=str, default="./configs/finetune_crossing_rfdetr_v1x_mq_pool.yaml")
     parser.add_argument("--super-config-path", type=str)
 
     # About system.
