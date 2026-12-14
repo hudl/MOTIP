@@ -1,0 +1,12 @@
+# DD2: DD (run A + inference-faithful token dropping) with the dose pinned to the inference dropout rate (2026-12-03,
+# obsidian-vault/sessions/2026-11-27-mask-depth-losses.md Addendum 11). DD at a fixed score threshold 0.5 lost only 4.9% of GT
+# player-frames in epoch 0 and 3-5% in epoch 1 (the jointly trained detector scores its own training clips higher, increasingly so)
+# against ~11% at inference on unseen clips (score < 0.3 or IoU < 0.5). Here the score threshold is adapted every step
+# (models/motip/det_drop.DropRateController, synced over ranks) so the lost fraction tracks 11%; the lowest-scoring players are the
+# ones lost. Runs beside DD: DD null + DD2 better = the dose matters; both null = the idea is dead. Controls: run A, A2. Nothing
+# changes at inference (eval as run A, recipe rinkdist60).
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_dd.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_dd2
+AUG_DET_DROP_SCORE: 0.5
+AUG_DET_DROP_RATE: 0.11
+AUG_DET_DROP_RATE_GAIN: 0.05

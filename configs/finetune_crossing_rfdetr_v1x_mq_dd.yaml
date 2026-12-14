@@ -1,0 +1,14 @@
+# DD: run A (v1x_rinkdist_fix) + inference-faithful token dropping (AUG_DET_DROP, models/motip/det_drop.py; 2026-12-03,
+# obsidian-vault/sessions/2026-11-27-mask-depth-losses.md Addenda 7-9). Training gives every GT player a token in every frame; at
+# inference the occluded player of a contact is often missing (score below threshold or box off him), and 77% of run A's persistent
+# crossing swaps follow such a dropout. Here a GT player's trajectory and unknown tokens are masked in the frames where his matched query
+# scores < AUG_DET_DROP_SCORE or its box has IoU < 0.5 with his GT box; labels re-derived (newborn if no earlier visible token).
+# Score 0.5 (not DET_THRESH 0.3): the detector scores its own training clips higher than unseen ones; on the T4 smoke 0.3 dropped 5.9%
+# of GT object-frames and 0.5 dropped 8.3%, against 11.1% at inference on 12 out-of-sample clips (score < 0.3 or IoU < 0.5).
+# Control: run A and A2 (seed 43). Nothing changes at inference.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_rinkdist_fix.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_dd
+AUG_DET_DROP: True
+AUG_DET_DROP_SCORE: 0.5
+AUG_DET_DROP_IOU: 0.5
+AUG_DET_DROP_PROB: 1.0

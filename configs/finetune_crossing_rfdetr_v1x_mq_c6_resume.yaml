@@ -1,0 +1,4 @@
+# In-job automatic resume of c6 after a crash (the entrypoint restarts from the newest checkpoint): same recipe, RESUME_STATES keeps epoch / step.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_mq_c6.yaml
+RESUME_STATES: True
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_c6_resume

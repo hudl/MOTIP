@@ -1,0 +1,12 @@
+# Mask / depth training-loss comparison on top of RUN A (v1x_rinkdist_fix = the production recipe), 2026-11-27.
+# A fresh fine-tune from stage-2 checkpoint_5 with the same data, schedule and budget as run A; one change per arm.
+# Run A itself is the control for C4; mq_b (A + the plain identity loss) is the control for the mask arms C1-C3.
+# C4: FDTA-style Spatial Adapter (depth distillation + decoder depth cross-attention); depth only, no masks.
+SUPER_CONFIG_PATH: ./configs/finetune_crossing_rfdetr_v1x_rinkdist_fix.yaml
+EXP_NAME: rfdetr_crossing_finetune_v1x_mq_c4
+SPATIAL_ADAPTER: True
+SPATIAL_ADAPTER_BINS: 150
+SPATIAL_ADAPTER_DMAX: 256.0
+SPATIAL_ADAPTER_FG_WEIGHT: 6.0
+SPATIAL_ADAPTER_LOSS_WEIGHT: 1.0
+DEPTH_DIR: /opt/ml/input/data/depth_vda
