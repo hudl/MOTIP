@@ -508,10 +508,12 @@ def run_sequence(model, cfg, seq_dir: str, seq_name: str) -> dict:
 
 
 def main():
+    # Default config: the pool tracker's inference settings (run A, docs/HUDL_OPTIONS.md); the checkpoint must be given.
     config_path = os.environ.get("MOTIP_CONFIG",
-        "/workspaces/sip-tracking-experiments/third_party/MOTIP/configs/eval_stage2_hockey.yaml")
-    checkpoint_path = os.environ.get("MOTIP_CHECKPOINT",
-        "/workspaces/sip-tracking-experiments/third_party/MOTIP/outputs/motip_crossing_finetune_v1/checkpoint_20.pth")
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "eval_stage2_rfdetr_hockey_runA.yaml"))
+    checkpoint_path = os.environ.get("MOTIP_CHECKPOINT")
+    if not checkpoint_path:
+        raise SystemExit("MOTIP server: set MOTIP_CHECKPOINT to the checkpoint to load (e.g. the pool checkpoint_12.pth)")
 
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False

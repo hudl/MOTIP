@@ -18,6 +18,15 @@ MOTIP trains in two stages:
    - Initialised from stage-1 DETR checkpoint via `--detr-pretrain`
    - Output: full MOTIP checkpoint (can run end-to-end tracking)
 
+## Pool tracker (motip 0.2.0)
+
+The hockey pool model (`motip-hockey-rfdetr-v1x-mq-pool-2026-12-04`, epoch 12) that aml-ice-hockey runs as `tracker=motip_pool`:
+
+- **Train:** stage `rfdetr-v1x-mq-pool` (`motip_sm_entrypoint_rfdetr_v1x_mq_auto.sh`), config
+  `configs/finetune_crossing_rfdetr_v1x_mq_pool.yaml` (crash retry: `_resume`), data `motip_pool_v2f` with `manifests/cu50.json`.
+- **Infer:** `configs/eval_stage2_rfdetr_hockey_runA.yaml`, with the pipeline setting the rink gate and `N_INIT`.
+- **Every Hudl option** (what the pool turns on, what is experimental and off by default): [docs/HUDL_OPTIONS.md](../../docs/HUDL_OPTIONS.md).
+
 ## Data locations (S3)
 
 ### American football
